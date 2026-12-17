@@ -121,7 +121,11 @@ jobs:
           git clone --depth=1 --branch $BORE_BRANCH $BORE_REPO bore-scheduler          
           cd linux
           PATCH_DIR="../bore-scheduler/patches/stable"
-          patch -p1 < "$PATCH_DIR/$BORE_PATCH_FILE" || echo "Patch $BORE_PATCH_FILE failed, skipping"
+
+          for B_PATCH in $(find $PATCH_DIR -type f -name "0001-linux${BASE_VERSION}-*.patch")
+          do
+            patch -p1 < "$B_PATCH"
+          done
           
       - name: Set custom version string
         working-directory: linux
