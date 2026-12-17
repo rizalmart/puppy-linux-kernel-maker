@@ -23,7 +23,6 @@ jobs:
 
       BORE_REPO: "https://github.com/firelzrd/bore-scheduler.git"
       BORE_BRANCH: "main"
-      BORE_PATCH_FILE: "0001-linux7.3-rc2-bore-7.0.0.patch"
 
     steps:
       - name: Checkout repository
@@ -124,6 +123,7 @@ jobs:
 
           for B_PATCH in $(find $PATCH_DIR -type f -name "0001-linux${BASE_VERSION}-*.patch")
           do
+            echo "Applying $B_PATCH ..."
             patch -p1 < "$B_PATCH"
           done
           
