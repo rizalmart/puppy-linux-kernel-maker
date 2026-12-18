@@ -288,11 +288,11 @@ jobs:
           #    | head -n 1
           #)"
 
-          dkms build \
-            -m bcachefs \
-            -v "${BCACHEFS_VERSION}" \
-            -k "${xKVER}" \
-            --force
+          #dkms build \
+          #  -m bcachefs \
+          #  -v "${BCACHEFS_VERSION}" \
+          #  -k "${xKVER}" \
+          #  --force
 
           APFS_VERSION="$(
             dkms status -m linux-apfs-rw 2>/dev/null \
