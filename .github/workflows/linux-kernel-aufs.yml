@@ -40,9 +40,24 @@ jobs:
         run: |
           apt-get update
           apt-get install -y \
-            build-essential bc bison flex libssl-dev libelf-dev dwarves pahole \
-            squashfs-tools wget xz-utils ca-certificates gcc g++ binutils \
-            llvm clang kmod python3 curl git jq patch rsync dkms gnupg
+              build-essential \
+              gcc g++ binutils \
+              bc bison flex \
+              libssl-dev libelf-dev libncurses-dev \
+              libclang-dev \
+              llvm clang lld \
+              rustc rust-src cargo \
+              bindgen rustfmt \
+              pahole dwarves \
+              python3 python3-dev \
+              make cmake pkg-config \
+              kmod dkms \
+              git curl wget jq \
+              patch rsync \
+              squashfs-tools \
+              xz-utils zstd cpio \
+              ca-certificates gnupg
+
 
       - name: Add bcachefs repository
         run: |
