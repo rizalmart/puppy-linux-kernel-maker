@@ -275,17 +275,18 @@ jobs:
           ln -sfn "${GITHUB_WORKSPACE}/linux" \
             "/lib/modules/${xKVER}/source"
 
-          apt-get install -y bcachefs-kernel-dkms apfs-dkms
+          #apt-get install -y bcachefs-kernel-dkms apfs-dkms
+          apt-get install -y apfs-dkms
           
           echo
           echo "Available DKMS modules:"
           dkms status || true
 
-          BCACHEFS_VERSION="$(
-            dkms status -m bcachefs 2>/dev/null \
-              | sed -n 's/.*bcachefs\/\([^, ]*\).*/\1/p' \
-              | head -n 1
-          )"
+          #BCACHEFS_VERSION="$(
+          #  dkms status -m bcachefs 2>/dev/null \
+          #    | sed -n 's/.*bcachefs\/\([^, ]*\).*/\1/p' \
+          #    | head -n 1
+          #)"
 
           dkms build \
             -m bcachefs \
@@ -308,10 +309,10 @@ jobs:
           mkdir -p \
             ../staging/lib/modules/${xKVER}/updates/dkms
 
-          BCACHEFS_KO="$(find "/var/lib/dkms/bcachefs/${BCACHEFS_VERSION}/${xKVER}" -type f -name 'bcachefs.ko*' -print -quit)"
+          #BCACHEFS_KO="$(find "/var/lib/dkms/bcachefs/${BCACHEFS_VERSION}/${xKVER}" -type f -name 'bcachefs.ko*' -print -quit)"
           APFS_KO="$(find "/var/lib/dkms/linux-apfs-rw/${APFS_VERSION}/${xKVER}" -type f -name 'apfs.ko*' -print -quit)"
 
-          cp -av "${BCACHEFS_KO}" "../staging/lib/modules/${xKVER}/updates/dkms/bcachefs.ko"
+          #cp -av "${BCACHEFS_KO}" "../staging/lib/modules/${xKVER}/updates/dkms/bcachefs.ko"
           cp -av "${APFS_KO}" "../staging/lib/modules/${xKVER}/updates/dkms/apfs.ko"
 
       - name: Build NVIDIA Open Source Kernel Modules
