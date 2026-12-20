@@ -26,7 +26,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Enable Debian contrib/non-free-firmware
         run: |
@@ -161,7 +161,7 @@ jobs:
               cp -f .config kernel-${KMOD_VERSION}-aufs.config
 
       - name: Upload kernel config
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: kernel-${{ env.KMOD_VERSION }}-aufs-config
           path: |
