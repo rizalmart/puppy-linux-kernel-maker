@@ -13,12 +13,12 @@ jobs:
       image: debian:sid
 
     env:
-      BASE_VERSION: "7.3"
+      BASE_VERSION: "7.4"
       CUSTOM_VERSION: "opkm"
       TARGET_CPU_ARCH: "x86"
       
       AUFS_REPO: "https://github.com/sfjro/aufs-standalone.git"
-      AUFS_BRANCH: "aufs7.3"  # Replace with desired AUFS branch
+      AUFS_BRANCH: "aufs7.x-rcN"  # Replace with desired AUFS branch
       AUFS_PATCH_FILES: "aufs7-kbuild.patch aufs7-base.patch aufs7-mmap.patch aufs7-standalone.patch"
 
       BORE_REPO: "https://github.com/firelzrd/bore-scheduler.git"
@@ -282,17 +282,21 @@ jobs:
           echo "Available DKMS modules:"
           dkms status || true
 
-          #BCACHEFS_VERSION="$(
-          #  dkms status -m bcachefs 2>/dev/null \
-          #    | sed -n 's/.*bcachefs\/\([^, ]*\).*/\1/p' \
-          #    | head -n 1
-          #)"
+          #### BCACHEFS #####
 
-          #dkms build \
-          #  -m bcachefs \
-          #  -v "${BCACHEFS_VERSION}" \
-          #  -k "${xKVER}" \
-          #  --force
+          BCACHEFS_VERSION="$(
+            dkms status -m bcachefs 2>/dev/null \
+              | sed -n 's/.*bcachefs\/\([^, ]*\).*/\1/p' \
+              | head -n 1
+          )"
+
+          dkms build \
+            -m bcachefs \
+            -v "${BCACHEFS_VERSION}" \
+            -k "${xKVER}" \
+            --force
+
+           #### APFS #####
 
           APFS_VERSION="$(
             dkms status -m linux-apfs-rw 2>/dev/null \
@@ -306,13 +310,15 @@ jobs:
             -k "${xKVER}" \
             --force
 
+          ###################
+    
           mkdir -p \
             ../staging/lib/modules/${xKVER}/updates/dkms
 
-          #BCACHEFS_KO="$(find "/var/lib/dkms/bcachefs/${BCACHEFS_VERSION}/${xKVER}" -type f -name 'bcachefs.ko*' -print -quit)"
+          BCACHEFS_KO="$(find "/var/lib/dkms/bcachefs/${BCACHEFS_VERSION}/${xKVER}" -type f -name 'bcachefs.ko*' -print -quit)"
           APFS_KO="$(find "/var/lib/dkms/linux-apfs-rw/${APFS_VERSION}/${xKVER}" -type f -name 'apfs.ko*' -print -quit)"
 
-          #cp -av "${BCACHEFS_KO}" "../staging/lib/modules/${xKVER}/updates/dkms/bcachefs.ko"
+          cp -av "${BCACHEFS_KO}" "../staging/lib/modules/${xKVER}/updates/dkms/bcachefs.ko"
           cp -av "${APFS_KO}" "../staging/lib/modules/${xKVER}/updates/dkms/apfs.ko"
 
       - name: Build NVIDIA Open Source Kernel Modules
