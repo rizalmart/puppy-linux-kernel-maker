@@ -134,7 +134,7 @@ jobs:
           
           git clone --depth=1 --branch $BORE_BRANCH $BORE_REPO bore-scheduler          
           cd linux
-          PATCH_DIR="../bore-scheduler/patches/stable"
+          PATCH_DIR="../bore-scheduler/patches/testing"
 
           for B_PATCH in $(find $PATCH_DIR -type f -name "0001-linux${BASE_VERSION}-*.patch")
           do
