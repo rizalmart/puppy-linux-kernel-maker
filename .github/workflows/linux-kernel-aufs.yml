@@ -147,15 +147,18 @@ jobs:
                 linux/kernel-${{ env.KMOD_VERSION }}-aufs.config            
           
       - name: Build kernel image
+        if: false # <-- temporarily disabled
         working-directory: linux
         run: make -j"$(nproc)" bzImage
         
       - name: Build modules
+        if: false # <-- temporarily disabled
         working-directory: linux
         run: | 
              make modules -j"$(nproc)"
 
       - name: Install modules into staging
+        if: false # <-- temporarily disabled
         working-directory: linux
         run: |
           mkdir -p ../staging
@@ -240,45 +243,65 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-      
+
           xKVER="$(ls -1 ../staging/lib/modules/ | head -n 1)"
           test -n "${xKVER}"
-      
+
           echo "=================================================="
           echo "Building bcachefs DKMS module from upstream repo"
           echo "Kernel: ${xKVER}"
           echo "=================================================="
-      
+
           mkdir -p "/lib/modules/${xKVER}"
           ln -sfn "${GITHUB_WORKSPACE}/linux" "/lib/modules/${xKVER}/build"
           ln -sfn "${GITHUB_WORKSPACE}/linux" "/lib/modules/${xKVER}/source"
-      
+
           WORKDIR="${RUNNER_TEMP:-/tmp}/dkms-src/bcachefs"
           rm -rf "${WORKDIR}"
           mkdir -p "${WORKDIR}"
-      
+
           git clone --depth 1 https://github.com/koverstreet/bcachefs-tools.git "${WORKDIR}/bcachefs-tools"
-          BCACHEFS_VER="$(awk -F= '/^VERSION=/{print $2}' "${WORKDIR}/bcachefs-tools/Makefile" | tr -d ' "' | head -n 1)"
-          BCACHEFS_VER="${BCACHEFS_VER:-git}"
-      
-          if make -C "${WORKDIR}/bcachefs-tools" -n install_dkms >/dev/null 2>&1; then
-            make -C "${WORKDIR}/bcachefs-tools" install_dkms DKMSDIR="/usr/src" DKMS_VERSION="${BCACHEFS_VER}"
-          else
-            rm -rf "/usr/src/bcachefs-${BCACHEFS_VER}"
-            mkdir -p "/usr/src/bcachefs-${BCACHEFS_VER}"
-            cp -a "${WORKDIR}/bcachefs-tools/fs/bcachefs/." "/usr/src/bcachefs-${BCACHEFS_VER}/"
+
+          # Derive version from Makefile (handles both = and :=) or fall back to short commit SHA
+          BCACHEFS_VER="$(awk -F':?=' '/^VERSION[[:space:]]*:?=/{gsub(/[[:space:]"]/, "", $2); print $2; exit}' "${WORKDIR}/bcachefs-tools/Makefile")"
+          if [[ -z "${BCACHEFS_VER}" || "${BCACHEFS_VER}" == *'$('* ]]; then
+            BCACHEFS_VER="$(git -C "${WORKDIR}/bcachefs-tools" rev-parse --short HEAD)"
           fi
-      
+
+          SRC_DIR="/usr/src/bcachefs-${BCACHEFS_VER}"
+          rm -rf "${SRC_DIR}"
+          mkdir -p "${SRC_DIR}"
+
+          if make -C "${WORKDIR}/bcachefs-tools" -n install_dkms >/dev/null 2>&1; then
+            make -C "${WORKDIR}/bcachefs-tools" install_dkms \
+              DKMSDIR="${SRC_DIR}" \
+              VERSION="${BCACHEFS_VER}" \
+              DKMS_VERSION="${BCACHEFS_VER}"
+          fi
+
+          # Ensure module sources are present if install_dkms only installed dkms.conf
+          if [[ ! -f "${SRC_DIR}/Makefile" && -d "${WORKDIR}/bcachefs-tools/fs/bcachefs" ]]; then
+            cp -a "${WORKDIR}/bcachefs-tools/fs/bcachefs/." "${SRC_DIR}/"
+          fi
+
+          # Sync BCACHEFS_VER with whatever PACKAGE_VERSION was written into dkms.conf
+          if [[ -f "${SRC_DIR}/dkms.conf" ]]; then
+            CONF_VER="$(awk -F= '/^PACKAGE_VERSION=/{gsub(/[[:space:]"]/, "", $2); print $2; exit}' "${SRC_DIR}/dkms.conf")"
+            if [[ -n "${CONF_VER}" && "${CONF_VER}" != "${BCACHEFS_VER}" ]]; then
+              mv "${SRC_DIR}" "/usr/src/bcachefs-${CONF_VER}"
+              BCACHEFS_VER="${CONF_VER}"
+            fi
+          fi
+
           dkms add -m bcachefs -v "${BCACHEFS_VER}" || true
           dkms build -m bcachefs -v "${BCACHEFS_VER}" -k "${xKVER}" --force
-      
+
           DEST_DIR="../staging/lib/modules/${xKVER}/updates/dkms"
           mkdir -p "${DEST_DIR}"
-      
+
           BCACHEFS_KO="$(find "/var/lib/dkms/bcachefs/${BCACHEFS_VER}/${xKVER}" -type f -name 'bcachefs.ko*' -print -quit)"
           test -n "${BCACHEFS_KO}"
           cp -av "${BCACHEFS_KO}" "${DEST_DIR}/$(basename "${BCACHEFS_KO}")"
-
       - name: Build APFS-RW DKMS module
         working-directory: linux
         shell: bash
