@@ -446,6 +446,120 @@ jobs:
           echo
           echo "External DKMS modules successfully staged."
 
+
+      - name: Build VHBA Virtual SCSI Kernel Module
+        working-directory: linux
+        run: |
+          set -euo pipefail
+
+          # --------------------------------------------------
+          # Kernel version
+          # --------------------------------------------------
+
+          xKVER="$(find ../staging/lib/modules \
+            -mindepth 1 -maxdepth 1 -type d \
+            -printf '%f\n' | sort -V | tail -n 1)"
+
+          if [ -z "${xKVER}" ]; then
+            echo "ERROR: No staged kernel found!"
+            exit 1
+          fi
+
+          echo "=================================================="
+          echo "Building VHBA Virtual SCSI Module"
+          echo "Kernel: ${xKVER}"
+          echo "=================================================="
+
+          # --------------------------------------------------
+          # Clone upstream CDEmu repository
+          # --------------------------------------------------
+
+          git clone --depth=1 \
+            https://github.com/cdemu/cdemu.git \
+            /tmp/cdemu
+
+          VHBA_SRC="/tmp/cdemu/vhba-module"
+
+          if [ ! -f "${VHBA_SRC}/Makefile" ]; then
+            echo "ERROR: Upstream VHBA Makefile not found!"
+            exit 1
+          fi
+
+          echo
+          echo "Upstream commit:"
+          git -C /tmp/cdemu log -1 --oneline
+
+          # --------------------------------------------------
+          # Build against custom kernel
+          # --------------------------------------------------
+
+          echo
+          echo "Compiling VHBA module..."
+
+          if ! make \
+            -C "${GITHUB_WORKSPACE}/linux" \
+            M="${VHBA_SRC}" \
+            modules \
+            -j"$(nproc)" \
+            2>&1 | tee /tmp/vhba-build.log; then
+
+            echo
+            echo "=================================================="
+            echo "ERROR: VHBA compilation failed!"
+            echo "Kernel: ${xKVER}"
+            echo "=================================================="
+
+            cat /tmp/vhba-build.log
+            exit 1
+          fi
+
+          # --------------------------------------------------
+          # Validate compiled module
+          # --------------------------------------------------
+
+          VHBA_KO="${VHBA_SRC}/vhba.ko"
+
+          if [ ! -f "${VHBA_KO}" ]; then
+            echo "ERROR: vhba.ko was not generated!"
+            exit 1
+          fi
+
+          echo
+          echo "VHBA module information:"
+          modinfo "${VHBA_KO}"
+
+          # --------------------------------------------------
+          # Install into kernel staging
+          # --------------------------------------------------
+
+          VHBA_DEST="../staging/lib/modules/${xKVER}/updates/vhba"
+
+          mkdir -p "${VHBA_DEST}"
+
+          install -v -m 0644 \
+            "${VHBA_KO}" \
+            "${VHBA_DEST}/vhba.ko"
+
+          # --------------------------------------------------
+          # Validate staged module
+          # --------------------------------------------------
+
+          if [ ! -s "${VHBA_DEST}/vhba.ko" ]; then
+            echo "ERROR: Staged VHBA module is missing or empty!"
+            exit 1
+          fi
+
+          echo
+          echo "=================================================="
+          echo "VHBA BUILD SUCCESSFUL"
+          echo "=================================================="
+
+          ls -lh "${VHBA_DEST}/vhba.ko"
+
+          modinfo "${VHBA_DEST}/vhba.ko" | \
+            grep -E '^(filename|version|license|description|vermagic):'
+          
+
       - name: Build NVIDIA Open Source Kernel Modules
         run: |
           echo "=================================================="
