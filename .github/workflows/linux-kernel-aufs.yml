@@ -147,18 +147,18 @@ jobs:
                 linux/kernel-${{ env.KMOD_VERSION }}-aufs.config            
           
       - name: Build kernel image
-        if: false # <-- temporarily disabled
+        # if: false # <-- temporarily disabled
         working-directory: linux
         run: make -j"$(nproc)" bzImage
         
       - name: Build modules
-        if: false # <-- temporarily disabled
+        # if: false # <-- temporarily disabled
         working-directory: linux
         run: | 
              make modules -j"$(nproc)"
 
       - name: Install modules into staging
-        if: false # <-- temporarily disabled
+        # if: false # <-- temporarily disabled
         working-directory: linux
         run: |
           mkdir -p ../staging
