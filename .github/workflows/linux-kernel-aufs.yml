@@ -256,16 +256,33 @@ jobs:
           mkdir -p ../kernel-headers
           make headers_install INSTALL_HDR_PATH=../kernel-headers
 
+
       - name: Build bcachefs and APFS-RW DKMS modules
         working-directory: linux
         run: |
+          set -euo pipefail
 
-          xKVER=$(ls ../staging/lib/modules/ | head -n 1)
-          
+          # --------------------------------------------------
+          # Kernel version
+          # --------------------------------------------------
+
+          xKVER="$(find ../staging/lib/modules \
+            -mindepth 1 -maxdepth 1 -type d \
+            -printf '%f\n' | sort -V | tail -n 1)"
+
+          if [ -z "${xKVER}" ]; then
+            echo "ERROR: No staged kernel found!"
+            exit 1
+          fi
+
           echo "=================================================="
-          echo "Building external DKMS modules"
+          echo "Building upstream DKMS modules"
           echo "Kernel: ${xKVER}"
           echo "=================================================="
+
+          # --------------------------------------------------
+          # Kernel build directory
+          # --------------------------------------------------
 
           mkdir -p "/lib/modules/${xKVER}"
 
@@ -275,51 +292,180 @@ jobs:
           ln -sfn "${GITHUB_WORKSPACE}/linux" \
             "/lib/modules/${xKVER}/source"
 
-          #apt-get install -y bcachefs-kernel-dkms apfs-dkms
-          apt-get install -y apfs-dkms
-          
           echo
-          echo "Available DKMS modules:"
-          dkms status || true
+          echo "Kernel build information:"
 
-          #### BCACHEFS #####
+          readlink -f "/lib/modules/${xKVER}/build"
 
-          BCACHEFS_VERSION="$(
-            dkms status -m bcachefs 2>/dev/null \
-              | sed -n 's/.*bcachefs\/\([^, ]*\).*/\1/p' \
-              | head -n 1
-          )"
+          make -s -C "/lib/modules/${xKVER}/build" kernelrelease
 
-          dkms build \
+          # --------------------------------------------------
+          # DKMS build helper with error reporting
+          # --------------------------------------------------
+
+          dkms_build() {
+            local module="$1"
+            local version="$2"
+            local kernel="$3"
+            local log="/var/lib/dkms/${module}/${version}/${kernel}/build/make.log"
+
+            echo
+            echo "Building ${module}/${version} for kernel ${kernel}"
+
+            if dkms build \
+              -m "${module}" \
+              -v "${version}" \
+              -k "${kernel}" \
+              --force; then
+
+              echo "SUCCESS: ${module} built for ${kernel}"
+              return 0
+            else
+              local rc=$?
+
+              echo
+              echo "=================================================="
+              echo "ERROR: DKMS compilation failed!"
+              echo "Module : ${module}"
+              echo "Version: ${version}"
+              echo "Kernel : ${kernel}"
+              echo "Exit   : ${rc}"
+              echo "=================================================="
+
+              if [ -f "${log}" ]; then
+                echo
+                echo "########## DKMS BUILD LOG ##########"
+                cat "${log}"
+                echo "########## END BUILD LOG ##########"
+              else
+                echo "DKMS build log not found: ${log}"
+
+                find "/var/lib/dkms/${module}/${version}" \
+                  -type f -name '*.log' -print 2>/dev/null || true
+              fi
+
+              return "${rc}"
+            fi
+          }
+
+          # --------------------------------------------------
+          # BCACHEFS
+          # Upstream: koverstreet/bcachefs-tools
+          # --------------------------------------------------
+
+          echo
+          echo "########## BCACHEFS ##########"
+
+          git clone --depth 1 \
+            https://github.com/koverstreet/bcachefs-tools.git \
+            /tmp/bcachefs-tools
+
+          cd /tmp/bcachefs-tools
+
+          BCACHEFS_VERSION="$(git describe --dirty)"
+
+          echo "Bcachefs version: ${BCACHEFS_VERSION}"
+
+          # Install upstream DKMS source.
+          make install_dkms \
+            DKMSDIR="/usr/src/bcachefs-${BCACHEFS_VERSION}"
+
+          # Register upstream DKMS module.
+          dkms add \
             -m bcachefs \
-            -v "${BCACHEFS_VERSION}" \
-            -k "${xKVER}" \
-            --force
+            -v "${BCACHEFS_VERSION}"
 
-           #### APFS #####
+          # Build against custom kernel.
+          dkms_build bcachefs "${BCACHEFS_VERSION}" "${xKVER}"
 
-          APFS_VERSION="$(
-            dkms status -m linux-apfs-rw 2>/dev/null \
-              | sed -n 's/.*linux-apfs-rw\/\([^, ]*\).*/\1/p' \
-              | head -n 1
-          )"
+          # --------------------------------------------------
+          # APFS-RW
+          # Upstream: linux-apfs/linux-apfs-rw
+          # --------------------------------------------------
 
-          dkms build \
+          echo
+          echo "########## APFS-RW ##########"
+
+          git clone --depth 1 \
+            https://github.com/linux-apfs/linux-apfs-rw.git \
+            /tmp/linux-apfs-rw
+
+          cd /tmp/linux-apfs-rw
+
+          # Obtain version from upstream dkms.conf.
+          APFS_VERSION="$(sed -n \
+            's/^PACKAGE_VERSION="\([^"]*\)"/\1/p' dkms.conf)"
+
+          if [ -z "${APFS_VERSION}" ]; then
+            echo "ERROR: Cannot determine APFS-RW version!"
+            exit 1
+          fi
+
+          echo "APFS-RW version: ${APFS_VERSION}"
+
+          # Install upstream DKMS source.
+          install -d "/usr/src/linux-apfs-rw-${APFS_VERSION}"
+
+          cp -a . \
+            "/usr/src/linux-apfs-rw-${APFS_VERSION}/"
+
+          # Register upstream DKMS module.
+          dkms add \
             -m linux-apfs-rw \
-            -v "${APFS_VERSION}" \
-            -k "${xKVER}" \
-            --force
+            -v "${APFS_VERSION}"
 
-          ###################
-    
-          mkdir -p \
-            ../staging/lib/modules/${xKVER}/updates/dkms
+          # Build against custom kernel.
+          dkms_build linux-apfs-rw "${APFS_VERSION}" "${xKVER}"
 
-          BCACHEFS_KO="$(find "/var/lib/dkms/bcachefs/${BCACHEFS_VERSION}/${xKVER}" -type f -name 'bcachefs.ko*' -print -quit)"
-          APFS_KO="$(find "/var/lib/dkms/linux-apfs-rw/${APFS_VERSION}/${xKVER}" -type f -name 'apfs.ko*' -print -quit)"
+          # --------------------------------------------------
+          # Collect compiled modules
+          # --------------------------------------------------
 
-          cp -av "${BCACHEFS_KO}" "../staging/lib/modules/${xKVER}/updates/dkms/bcachefs.ko"
-          cp -av "${APFS_KO}" "../staging/lib/modules/${xKVER}/updates/dkms/apfs.ko"
+          echo
+          echo "########## COLLECTING MODULES ##########"
+
+          DKMS_DEST="../staging/lib/modules/${xKVER}/updates/dkms"
+
+          mkdir -p "${DKMS_DEST}"
+
+          BCACHEFS_KO="$(find \
+            "/var/lib/dkms/bcachefs/${BCACHEFS_VERSION}/${xKVER}" \
+            -type f -name 'bcachefs.ko' -print -quit)"
+
+          APFS_KO="$(find \
+            "/var/lib/dkms/linux-apfs-rw/${APFS_VERSION}/${xKVER}" \
+            -type f -name 'apfs.ko' -print -quit)"
+
+          # Validate build outputs.
+          if [ -z "${BCACHEFS_KO}" ]; then
+            echo "ERROR: bcachefs.ko was not generated!"
+            exit 1
+          fi
+
+          if [ -z "${APFS_KO}" ]; then
+            echo "ERROR: apfs.ko was not generated!"
+            exit 1
+          fi
+
+          # Copy modules into kernel staging.
+          cp -av "${BCACHEFS_KO}" "${DKMS_DEST}/bcachefs.ko"
+          cp -av "${APFS_KO}" "${DKMS_DEST}/apfs.ko"
+
+          # --------------------------------------------------
+          # Summary
+          # --------------------------------------------------
+
+          echo
+          echo "########## BUILD SUMMARY ##########"
+
+          ls -lh "${DKMS_DEST}"
+
+          echo
+          echo "DKMS status:"
+          dkms status
+
+          echo
+          echo "External DKMS modules successfully staged."
 
       - name: Build NVIDIA Open Source Kernel Modules
         run: |
