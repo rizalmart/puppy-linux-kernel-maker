@@ -240,6 +240,7 @@ jobs:
 
       
       - name: Build bcachefs DKMS module
+        if: false # <-- temporarily disabled
         working-directory: linux
         shell: bash
         run: |
