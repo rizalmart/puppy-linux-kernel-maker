@@ -391,7 +391,7 @@ jobs:
       
           APFS_KO="$(find "/var/lib/dkms/linux-apfs-rw/${APFS_VER}/${xKVER}" -type f -name 'apfs.ko*' -print -quit)"
           test -n "${APFS_KO}"
-          cp -av "${APFS_KO}" "${DEST_DIR}/$(basename "${APFS_KO}")
+          cp -av "${APFS_KO}" "${DEST_DIR}/$(basename "${APFS_KO}")"
           
           
       - name: Build bcachefs DKMS module
