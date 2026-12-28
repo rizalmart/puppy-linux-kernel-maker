@@ -1,4 +1,4 @@
-name: Puppy Linux Kernel Build + AUFS + BORE
+name: Puppy Linux Kernel Build + BORE
 
 on:
   # schedule:
