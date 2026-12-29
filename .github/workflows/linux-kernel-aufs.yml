@@ -13,12 +13,12 @@ jobs:
       image: debian:sid
 
     env:
-      BASE_VERSION: "7.3"
+      BASE_VERSION: "7.4"
       CUSTOM_VERSION: "opkm"
       TARGET_CPU_ARCH: "x86"
       
       AUFS_REPO: "https://github.com/sfjro/aufs-standalone.git"
-      AUFS_BRANCH: "aufs7.3"  # Replace with desired AUFS branch
+      AUFS_BRANCH: "aufs7.x-rcN"  # Replace with desired AUFS branch
       AUFS_PATCH_FILES: "aufs7-kbuild.patch aufs7-base.patch aufs7-mmap.patch aufs7-standalone.patch"
 
       BORE_REPO: "https://github.com/firelzrd/bore-scheduler.git"
@@ -58,27 +58,6 @@ jobs:
               xz-utils zstd cpio \
               ca-certificates gnupg
 
-
-      - name: Add bcachefs repository
-        run: |
-
-          install -d -m 0755 /etc/apt/keyrings
-
-          curl -fsSL \
-            https://apt.bcachefs.org/apt.bcachefs.org.asc \
-            -o /etc/apt/keyrings/apt.bcachefs.org.asc
-
-          chmod 0644 /etc/apt/keyrings/apt.bcachefs.org.asc
-
-          cat > /etc/apt/sources.list.d/bcachefs.sources <<'EOF'
-          Types: deb
-          URIs: https://apt.bcachefs.org/unstable/
-          Suites: bcachefs-tools-release
-          Components: main
-          Signed-By: /etc/apt/keyrings/apt.bcachefs.org.asc
-          EOF
-
-          apt-get update
 
       - name: Detect latest kernel patch
         id: detect_kernel
@@ -168,15 +147,18 @@ jobs:
                 linux/kernel-${{ env.KMOD_VERSION }}-aufs.config            
           
       - name: Build kernel image
+        # if: false # <-- temporarily disabled
         working-directory: linux
         run: make -j"$(nproc)" bzImage
         
       - name: Build modules
+        # if: false # <-- temporarily disabled
         working-directory: linux
         run: | 
              make modules -j"$(nproc)"
 
       - name: Install modules into staging
+        # if: false # <-- temporarily disabled
         working-directory: linux
         run: |
           mkdir -p ../staging
@@ -256,65 +238,238 @@ jobs:
           mkdir -p ../kernel-headers
           make headers_install INSTALL_HDR_PATH=../kernel-headers
 
-      - name: Build bcachefs and APFS-RW DKMS modules
+      
+      - name: Build bcachefs DKMS module
+        if: false # <-- temporarily disabled
         working-directory: linux
+        shell: bash
         run: |
+          set -euo pipefail
 
-          xKVER=$(ls ../staging/lib/modules/ | head -n 1)
-          
+          xKVER="$(ls -1 ../staging/lib/modules/ | head -n 1)"
+          test -n "${xKVER}"
+
           echo "=================================================="
-          echo "Building external DKMS modules"
+          echo "Building bcachefs DKMS module from upstream repo"
           echo "Kernel: ${xKVER}"
           echo "=================================================="
 
           mkdir -p "/lib/modules/${xKVER}"
+          ln -sfn "${GITHUB_WORKSPACE}/linux" "/lib/modules/${xKVER}/build"
+          ln -sfn "${GITHUB_WORKSPACE}/linux" "/lib/modules/${xKVER}/source"
 
-          ln -sfn "${GITHUB_WORKSPACE}/linux" \
-            "/lib/modules/${xKVER}/build"
+          WORKDIR="${RUNNER_TEMP:-/tmp}/dkms-src/bcachefs"
+          rm -rf "${WORKDIR}"
+          mkdir -p "${WORKDIR}"
 
-          ln -sfn "${GITHUB_WORKSPACE}/linux" \
-            "/lib/modules/${xKVER}/source"
+          git clone --depth 1 --branch=master https://github.com/koverstreet/bcachefs-tools.git "${WORKDIR}/bcachefs-tools"
 
-          #apt-get install -y bcachefs-kernel-dkms apfs-dkms
-          apt-get install -y apfs-dkms
+          # Derive version from Makefile (handles both = and :=) or fall back to short commit SHA
+          BCACHEFS_VER="$(awk -F':?=' '/^VERSION[[:space:]]*:?=/{gsub(/[[:space:]"]/, "", $2); print $2; exit}' "${WORKDIR}/bcachefs-tools/Makefile")"
+          if [[ -z "${BCACHEFS_VER}" || "${BCACHEFS_VER}" == *'$('* ]]; then
+            BCACHEFS_VER="$(git -C "${WORKDIR}/bcachefs-tools" rev-parse --short HEAD)"
+          fi
+
+          SRC_DIR="/usr/src/bcachefs-${BCACHEFS_VER}"
+          rm -rf "${SRC_DIR}"
+          mkdir -p "${SRC_DIR}"
+
+          if make -C "${WORKDIR}/bcachefs-tools" -n install_dkms >/dev/null 2>&1; then
+            make -C "${WORKDIR}/bcachefs-tools" install_dkms \
+              DKMSDIR="${SRC_DIR}" \
+              VERSION="${BCACHEFS_VER}" \
+              DKMS_VERSION="${BCACHEFS_VER}"
+          fi
+
+          # Ensure module sources are present if install_dkms only installed dkms.conf
+          if [[ ! -f "${SRC_DIR}/Makefile" && -d "${WORKDIR}/bcachefs-tools/fs/bcachefs" ]]; then
+            cp -a "${WORKDIR}/bcachefs-tools/fs/bcachefs/." "${SRC_DIR}/"
+          fi
+
+          # Sync BCACHEFS_VER with whatever PACKAGE_VERSION was written into dkms.conf
+          if [[ -f "${SRC_DIR}/dkms.conf" ]]; then
+            CONF_VER="$(awk -F= '/^PACKAGE_VERSION=/{gsub(/[[:space:]"]/, "", $2); print $2; exit}' "${SRC_DIR}/dkms.conf")"
+            if [[ -n "${CONF_VER}" && "${CONF_VER}" != "${BCACHEFS_VER}" ]]; then
+              mv "${SRC_DIR}" "/usr/src/bcachefs-${CONF_VER}"
+              BCACHEFS_VER="${CONF_VER}"
+            fi
+          fi
+
+          dkms add -m bcachefs -v "${BCACHEFS_VER}" || true
+          if ! dkms build -m bcachefs -v "${BCACHEFS_VER}" -k "${xKVER}" --force; then
+            echo "===== DKMS make.log ====="
+            cat "/var/lib/dkms/bcachefs/${BCACHEFS_VER}/${xKVER}/$(uname -m)/log/make.log" \
+              || cat "/var/lib/dkms/bcachefs/${BCACHEFS_VER}/build/make.log" \
+              || true
+            echo "===== /usr/src/bcachefs-${BCACHEFS_VER} ====="
+            ls -la "/usr/src/bcachefs-${BCACHEFS_VER}" || true
+            exit 1
+          fi
+
+          DEST_DIR="../staging/lib/modules/${xKVER}/updates/dkms"
+          mkdir -p "${DEST_DIR}"
+
+          BCACHEFS_KO="$(find "/var/lib/dkms/bcachefs/${BCACHEFS_VER}/${xKVER}" -type f -name 'bcachefs.ko*' -print -quit)"
+          test -n "${BCACHEFS_KO}"
+          cp -av "${BCACHEFS_KO}" "${DEST_DIR}/$(basename "${BCACHEFS_KO}")"
           
+
+          
+      - name: Build VHBA Virtual SCSI Kernel Module
+        working-directory: linux
+        run: |
+          set -euo pipefail
+
+          # --------------------------------------------------
+          # Kernel version
+          # --------------------------------------------------
+
+          xKVER="$(find ../staging/lib/modules \
+            -mindepth 1 -maxdepth 1 -type d \
+            -printf '%f\n' | sort -V | tail -n 1)"
+
+          if [ -z "${xKVER}" ]; then
+            echo "ERROR: No staged kernel found!"
+            exit 1
+          fi
+
+          echo "=================================================="
+          echo "Building VHBA Virtual SCSI Module"
+          echo "Kernel: ${xKVER}"
+          echo "=================================================="
+
+          # --------------------------------------------------
+          # Clone upstream CDEmu repository
+          # --------------------------------------------------
+
+          git clone --depth=1 \
+            https://github.com/cdemu/cdemu.git \
+            /tmp/cdemu
+
+          VHBA_SRC="/tmp/cdemu/vhba-module"
+
+          if [ ! -f "${VHBA_SRC}/Makefile" ]; then
+            echo "ERROR: Upstream VHBA Makefile not found!"
+            exit 1
+          fi
+
           echo
-          echo "Available DKMS modules:"
-          dkms status || true
+          echo "Upstream commit:"
+          git -C /tmp/cdemu log -1 --oneline
 
-          #BCACHEFS_VERSION="$(
-          #  dkms status -m bcachefs 2>/dev/null \
-          #    | sed -n 's/.*bcachefs\/\([^, ]*\).*/\1/p' \
-          #    | head -n 1
-          #)"
+          # --------------------------------------------------
+          # Build against custom kernel
+          # --------------------------------------------------
 
-          #dkms build \
-          #  -m bcachefs \
-          #  -v "${BCACHEFS_VERSION}" \
-          #  -k "${xKVER}" \
-          #  --force
+          echo
+          echo "Compiling VHBA module..."
 
-          APFS_VERSION="$(
-            dkms status -m linux-apfs-rw 2>/dev/null \
-              | sed -n 's/.*linux-apfs-rw\/\([^, ]*\).*/\1/p' \
-              | head -n 1
-          )"
+          if ! make \
+            -C "${GITHUB_WORKSPACE}/linux" \
+            M="${VHBA_SRC}" \
+            modules \
+            -j"$(nproc)" \
+            2>&1 | tee /tmp/vhba-build.log; then
 
-          dkms build \
-            -m linux-apfs-rw \
-            -v "${APFS_VERSION}" \
-            -k "${xKVER}" \
-            --force
+            echo
+            echo "=================================================="
+            echo "ERROR: VHBA compilation failed!"
+            echo "Kernel: ${xKVER}"
+            echo "=================================================="
 
-          mkdir -p \
-            ../staging/lib/modules/${xKVER}/updates/dkms
+            cat /tmp/vhba-build.log
+            exit 1
+          fi
 
-          #BCACHEFS_KO="$(find "/var/lib/dkms/bcachefs/${BCACHEFS_VERSION}/${xKVER}" -type f -name 'bcachefs.ko*' -print -quit)"
-          APFS_KO="$(find "/var/lib/dkms/linux-apfs-rw/${APFS_VERSION}/${xKVER}" -type f -name 'apfs.ko*' -print -quit)"
+          # --------------------------------------------------
+          # Validate compiled module
+          # --------------------------------------------------
 
-          #cp -av "${BCACHEFS_KO}" "../staging/lib/modules/${xKVER}/updates/dkms/bcachefs.ko"
-          cp -av "${APFS_KO}" "../staging/lib/modules/${xKVER}/updates/dkms/apfs.ko"
+          VHBA_KO="${VHBA_SRC}/vhba.ko"
 
+          if [ ! -f "${VHBA_KO}" ]; then
+            echo "ERROR: vhba.ko was not generated!"
+            exit 1
+          fi
+
+          echo
+          echo "VHBA module information:"
+          modinfo "${VHBA_KO}"
+
+          # --------------------------------------------------
+          # Install into kernel staging
+          # --------------------------------------------------
+
+          VHBA_DEST="../staging/lib/modules/${xKVER}/updates/vhba"
+
+          mkdir -p "${VHBA_DEST}"
+
+          install -v -m 0644 \
+            "${VHBA_KO}" \
+            "${VHBA_DEST}/vhba.ko"
+
+          # --------------------------------------------------
+          # Validate staged module
+          # --------------------------------------------------
+
+          if [ ! -s "${VHBA_DEST}/vhba.ko" ]; then
+            echo "ERROR: Staged VHBA module is missing or empty!"
+            exit 1
+          fi
+
+          echo
+          echo "=================================================="
+          echo "VHBA BUILD SUCCESSFUL"
+          echo "=================================================="
+
+          ls -lh "${VHBA_DEST}/vhba.ko"
+
+          modinfo "${VHBA_DEST}/vhba.ko" | \
+            grep -E '^(filename|version|license|description|vermagic):'
+
+      
+      - name: Build APFS-RW DKMS module
+        working-directory: linux
+        shell: bash
+        run: |
+          set -euo pipefail
+      
+          xKVER="$(ls -1 ../staging/lib/modules/ | head -n 1)"
+          test -n "${xKVER}"
+      
+          echo "=================================================="
+          echo "Building APFS-RW DKMS module from upstream repo"
+          echo "Kernel: ${xKVER}"
+          echo "=================================================="
+      
+          mkdir -p "/lib/modules/${xKVER}"
+          ln -sfn "${GITHUB_WORKSPACE}/linux" "/lib/modules/${xKVER}/build"
+          ln -sfn "${GITHUB_WORKSPACE}/linux" "/lib/modules/${xKVER}/source"
+      
+          WORKDIR="${RUNNER_TEMP:-/tmp}/dkms-src/apfs"
+          rm -rf "${WORKDIR}"
+          mkdir -p "${WORKDIR}"
+      
+          git clone --depth 1 https://github.com/linux-apfs/linux-apfs-rw.git "${WORKDIR}/linux-apfs-rw"
+          APFS_VER="$(sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' "${WORKDIR}/linux-apfs-rw/dkms.conf" | head -n 1)"
+          APFS_VER="${APFS_VER:-0.3.22}"
+      
+          rm -rf "/usr/src/linux-apfs-rw-${APFS_VER}"
+          cp -a "${WORKDIR}/linux-apfs-rw" "/usr/src/linux-apfs-rw-${APFS_VER}"
+          if [ -x "/usr/src/linux-apfs-rw-${APFS_VER}/genver.sh" ]; then
+            (cd "/usr/src/linux-apfs-rw-${APFS_VER}" && ./genver.sh || true)
+          fi
+      
+          dkms add -m linux-apfs-rw -v "${APFS_VER}" || true
+          dkms build -m linux-apfs-rw -v "${APFS_VER}" -k "${xKVER}" --force
+      
+          DEST_DIR="../staging/lib/modules/${xKVER}/updates/dkms"
+          mkdir -p "${DEST_DIR}"
+      
+          APFS_KO="$(find "/var/lib/dkms/linux-apfs-rw/${APFS_VER}/${xKVER}" -type f -name 'apfs.ko*' -print -quit)"
+          test -n "${APFS_KO}"
+          cp -av "${APFS_KO}" "${DEST_DIR}/$(basename "${APFS_KO}")"
+          
       - name: Build NVIDIA Open Source Kernel Modules
         run: |
           echo "=================================================="
@@ -336,16 +491,22 @@ jobs:
           # Copy compiled .ko modules into the staging directory
           find . -name "*.ko" -exec cp -av {} ../staging/lib/modules/${xKVER}/updates/nvidia/ \;
 
-          cd ..
+          #cd ..
           
           # Rebuild module dependency indices including NVIDIA modules
-          depmod -b staging "${xKVER}"
+          # depmod -b staging "${xKVER}"
 
       - name: Strip unneeded symbols
         run: find staging/lib/modules -type f -name '*.ko' -exec strip --strip-unneeded {} \;
 
       - name: Prepare SquashFS root
         run: |
+
+          xKVER=$(ls ./staging/lib/modules/ | head -n 1)
+
+          # Rebuild module dependency indices
+          depmod -b staging "${xKVER}"
+          
           mkdir -p squashfs-root/lib/modules
           mkdir -p squashfs-root-usrmerge/usr/lib/modules
                  
