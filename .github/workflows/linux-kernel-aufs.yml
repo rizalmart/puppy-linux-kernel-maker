@@ -115,7 +115,7 @@ jobs:
           cd linux
           PATCH_DIR="../bore-scheduler/patches/stable"
 
-          for B_PATCH in $(find $PATCH_DIR -type f -name "0001-linux${BASE_VERSION}-*.patch")
+          for B_PATCH in $(find $PATCH_DIR -type f -name "0001-linux${BASE_VERSION}*.patch")
           do
             echo "Applying $B_PATCH ..."
             patch -p1 < "$B_PATCH"
